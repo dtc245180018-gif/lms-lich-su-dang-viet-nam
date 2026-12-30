@@ -2,6 +2,7 @@
 const app=document.querySelector('#app');
 const logout=document.querySelector('#exit');
 const titles=['Sự ra đời của Đảng','Phong trào cách mạng 1930–1945','Xây dựng chính quyền và kháng chiến','Cách mạng Việt Nam 1954–1975','Đất nước sau thống nhất','Công cuộc đổi mới'];
+const adminPage = document.body.dataset.role === "admin";
 let bank,record={},storageKey,lesson=0,position=0;
 const el=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
 function button(label,fn,cls){const b=el('button',label,cls);b.type='button';b.onclick=fn;return b}
@@ -10,18 +11,18 @@ const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 document.querySelector('#login').onsubmit=async e=>{
  e.preventDefault();const f=e.currentTarget,b=f.querySelector('button'),msg=document.querySelector('#error');b.disabled=true;msg.textContent='Đang mở học phần…';
  try{
-  const response=await fetch('./course.json');if(!response.ok)throw Error('load');
+  const response=await fetch(adminPage ? './admin-course.json' : './course.json');if(!response.ok)throw Error('load');
   const [salt,iv,data]=await response.json();const username=f.user.value.trim().toLowerCase();
   const secret=await crypto.subtle.importKey('raw',new TextEncoder().encode(username+'\0'+f.pass.value),'PBKDF2',false,['deriveKey']);
   const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes(salt),iterations:600000,hash:'SHA-256'},secret,{name:'AES-GCM',length:256},false,['decrypt']);
   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(iv)},key,bytes(data));
-  bank=JSON.parse(new TextDecoder().decode(plain));storageKey='su-hoc:'+salt+':'+username;
+  bank=JSON.parse(new TextDecoder().decode(plain));storageKey='su-hoc:7tDeq+epy9/6t1o1lmImeg==:hocvien';
   try{record=JSON.parse(localStorage.getItem(storageKey))||{}}catch{record={}}
-  f.reset();logout.hidden=false;home()
+  f.reset();logout.hidden=false;showPortal()
  }catch(err){msg.textContent=err.name==='OperationError'?'Tài khoản hoặc mật khẩu chưa đúng.':'Chưa mở được học phần. Hãy kiểm tra kết nối và tải lại trang.'}finally{b.disabled=false}
 };
 logout.onclick=()=>location.reload();
-document.querySelector('.brand').onclick=e=>{if(bank){e.preventDefault();home()}};
+document.querySelector('.brand').onclick=e=>{if(bank){e.preventDefault();showPortal()}};
 const state=()=>record[lesson];
 const norm=s=>String(s??'').normalize('NFC').trim().toLocaleLowerCase('vi').replace(/[.!]+$/,'').trim().replace(/\s+/g,' ');
 function complete(q,a){if(q.type==='missing')return false;if(q.type==='fill')return !!norm(a);return Array.isArray(a)&&a.length===q.key.length&&Array.from(a).every(x=>Number.isInteger(x)&&x>=0)}
@@ -58,3 +59,5 @@ function draw(){
  function nav(){const st=stats(lesson);side.replaceChildren(el('h3',frozen?'Kết quả bài học':'Phiếu trả lời'),el('p',frozen?st.score+' / '+st.total+' câu đúng':st.count+' / '+st.total+' câu đã trả lời'));const nums=el('div',null,'numbers');qs.forEach((item,i)=>{const b=button(String(item.n),()=>go(i));if(complete(item,s.answers[item.n]))b.classList.add('answered');if(position===i)b.classList.add('current');b.setAttribute('aria-label','Câu '+item.n);nums.append(b)});side.append(nums);const foot=el('div',null,'bar');foot.append(frozen?button('Làm lại bài',()=>ask('Làm lại bài học?','Lượt mới sẽ thay thế kết quả của bài này trên trình duyệt.',()=>{record[lesson]={answers:{},done:false,at:0};go(0)},'Bắt đầu lại')):button('Nộp bài',submit));side.append(foot)}
  nav()
 }
+
+function showPortal(){if(adminPage)adminDashboard();else home()}
