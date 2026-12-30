@@ -15,10 +15,11 @@ function adminDashboard() {
 
   function showLesson() {
     const i = Number(lessons.value);
-    const summary = stats(i);
-    result.textContent = 'Học viên trên trình duyệt này · ' + (record[i]?.done
-      ? 'Đã nộp bài · ' + summary.score + '/' + summary.total + ' câu đúng'
-      : summary.count + '/' + summary.total + ' câu đã trả lời');
+    result.textContent = 'Học viên trên trình duyệt này · ' + Object.entries(modes).map(([key,title]) => {
+      const attempt=record[slot(i,key)];
+      const st=stats(i,attempt);
+      return title + ' · ' + (attempt?.done ? grade(st) + ' (' + st.score + '/' + st.total + ' câu đúng)' : st.count + '/' + st.total + ' câu đã trả lời');
+    }).join(' | ');
     questions.replaceChildren();
     for (const q of bank[i]) {
       const item = el('details', null, 'row');
