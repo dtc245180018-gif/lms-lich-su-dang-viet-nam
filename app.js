@@ -160,14 +160,94 @@ const norm=s=>String(s??'').normalize('NFC').trim().toLocaleLowerCase('vi').repl
 function complete(q,a){if(q.type==='missing')return false;if(q.type==='fill')return !!norm(a);return Array.isArray(a)&&a.length===q.key.length&&Array.from(a).every(x=>Number.isInteger(x)&&x>=0)}
 function correct(q,a){if(!complete(q,a))return false;if(q.type==='fill')return norm(a)===norm(q.key);return q.type==='choice'?q.key.every(x=>a.includes(x)):q.key.every((x,i)=>a[i]===x)}
 function stats(i,attempt=record[slot(i)]){const qs=bank[i].filter(q=>q.type!=='missing'),answers=attempt?.answers||{};return {total:qs.length,count:qs.filter(q=>complete(q,answers[q.n])).length,score:qs.filter(q=>correct(q,answers[q.n])).length}}
-function home(){archived=null;app.replaceChildren();const hero=el('section',null,'hero');hero.append(el('div','HỌC PHẦN LỊCH SỬ','eyebrow'),el('h1','Lịch sử Đảng Cộng sản Việt Nam'),el('div','6 bài học  ·  247 câu ôn tập'),el('div',null,'rings'));const head=el('div',null,'sectiontitle');head.append(el('h2','Danh sách bài học'),el('small','Tiến độ đồng bộ theo tài khoản','sub'));const grid=el('div',null,'grid');
- const tabs=el('div',null,'bar');
- for(const [key,title] of Object.entries(modes)){
-   const tab=button(title,()=>{mode=key;home()},mode===key?'primary':'');
-   tab.setAttribute('aria-pressed',String(mode===key));tabs.append(tab);
- }
- const info=el('p',mode==='exam'?'Mỗi lượt thi mới có thứ tự câu hỏi ngẫu nhiên.':'Các câu hỏi giữ thứ tự trong tài liệu.','sub');
- bank.forEach((qs,i)=>{const s=stats(i),done=record[slot(i)]?.done;const card=button('',()=>openLesson(i),'tile');const progress=el('progress');progress.max=s.total;progress.value=s.count;progress.setAttribute('aria-label','Tiến độ bài '+(i+1));card.append(el('span','BÀI '+String(i+1).padStart(2,'0'),'tag'),el('h3',titles[i]),el('span',done?'Kết quả '+grade(s):s.count+' / '+s.total+' câu đã trả lời','sub'),progress);grid.append(card)});app.append(hero,head,tabs,info,grid);window.scrollTo(0,0)}
+function portalNavigation(section) {
+  let rail = document.querySelector('#portal-nav');
+  if (!rail) {
+    document.body.classList.add('portal');
+    rail = el('aside', null, 'portal-nav');
+    rail.id = 'portal-nav';
+    const identity = el('div', null, 'identity');
+    const initials = account.name.trim().split(/\s+/).slice(-2).map(word => word[0]).join('');
+    identity.append(el('b',initials),el('strong',account.name),el('small',adminPage?'Quản trị viên':'Học viên'));
+    const menu = el('nav');
+    menu.setAttribute('aria-label','Điều hướng chính');
+    const items = adminPage ? [
+      ['students','♙','Tài khoản học viên',()=>adminDashboard('students')],
+      ['questions','▤','Ngân hàng câu hỏi',()=>adminDashboard('questions')]
+    ] : [
+      ['practice','▤','Luyện tập',()=>{mode='practice';home()}],
+      ['exam','◷','Thi thử',()=>{mode='exam';home()}],
+      ['scores','▥','Kết quả học tập',scoreboard]
+    ];
+    for(const [id,icon,label,fn] of items){
+      const link=button('',()=>{document.body.classList.remove('menu-open');toggle.setAttribute('aria-expanded','false');fn()});
+      link.dataset.view=id;
+      const mark=el('span',icon);mark.setAttribute('aria-hidden','true');
+      link.append(mark,el('span',label));menu.append(link);
+    }
+    rail.append(el('div','SỬ HỌC LMS','wordmark'),identity,el('small',adminPage?'QUẢN LÝ':'HỌC TẬP','navgroup'),menu);
+    document.body.prepend(rail);
+    const toggle=button('☰',()=>{const open=document.body.classList.toggle('menu-open');toggle.setAttribute('aria-expanded',String(open))},'menu-toggle');
+    toggle.setAttribute('aria-label','Menu điều hướng');toggle.setAttribute('aria-controls',rail.id);toggle.setAttribute('aria-expanded','false');
+    document.querySelector('header').prepend(toggle);
+  }
+  rail.querySelectorAll('[data-view]').forEach(link=>{
+    if(link.dataset.view===section)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
+  });
+}
+function courseBanner(title,kicker,caption){
+  const hero=el('section',null,'course-banner');
+  const art=el('div',null,'book-art');art.setAttribute('aria-hidden','true');
+  for(let i=0;i<4;i++)art.append(el('i'));
+  hero.append(el('small',kicker),el('h1',title),el('p',caption),art);return hero;
+}
+function scoreboard(){
+  portalNavigation('scores');
+  const panel=el('section',null,'panel');
+  panel.append(el('h2','Các lượt đã nộp'));
+  let count=0;
+  for(const [m,title] of Object.entries(modes)){
+    bank.forEach((qs,i)=>{
+      const current=record[slot(i,m)];
+      if(!current)return;
+      const attempts=[...(current.history||[]),current].filter(a=>a.done);
+      attempts.forEach((a,index)=>{
+        count++;
+        const row=button('',()=>{mode=m;lesson=i;archived=a===current?null:a;results()},'score-row');
+        row.append(el('strong',titles[i]),el('span',title+' · Lượt '+(index+1)),el('b',grade(stats(i,a))+' ›'));panel.append(row);
+      });
+    });
+  }
+  if(!count)panel.append(el('p','Điểm và bài làm sẽ xuất hiện ở đây sau khi bạn nộp bài.','sub'));
+  app.replaceChildren(courseBanner('Kết quả học tập','BẢNG ĐIỂM',account.name),panel);
+}
+function home(){
+  archived=null;portalNavigation(mode);
+  const hero=courseBanner('Lịch sử Đảng Cộng sản Việt Nam','HỌC PHẦN LỊCH SỬ','6 bài học   /   247 câu ôn tập');
+  const panel=el('section',null,'lesson-panel'),head=el('div',null,'lesson-head');
+  const heading=el('div');heading.append(el('h2',modes[mode]),el('p',mode==='practice'?'Ôn tập theo thứ tự trong tài liệu.':'Thứ tự câu hỏi thay đổi theo từng lượt thi.'));
+  const select=el('select');select.setAttribute('aria-label','Lọc bài theo trạng thái');
+  for(const [value,text] of [['all','Tất cả trạng thái'],['new','Chưa bắt đầu'],['active','Đang làm'],['done','Đã nộp']])select.add(new Option(text,value));
+  const rows=el('div',null,'lessons');
+  function renderRows(){
+    rows.replaceChildren();
+    bank.forEach((qs,i)=>{
+      const attempt=record[slot(i)],st=stats(i),status=attempt?.done?'done':attempt?'active':'new';
+      if(select.value!=='all' && select.value!==status)return;
+      const row=button('',()=>openLesson(i),'lesson-row tile');
+      const percent=Math.round(st.count/st.total*100);
+      const ring=el('span',null,'meter');ring.style.setProperty('--pct',percent+'%');ring.append(el('b',percent+'%'));
+      const title=el('span',null,'lesson-name');
+      title.append(el('small','BÀI '+String(i+1).padStart(2,'0')),el('strong',titles[i]));
+      const meta=el('span',null,'lesson-meta');meta.append(el('b',st.count+' / '+st.total),el('small','Câu đã trả lời'));
+      const flag=el('span',status==='done'?grade(st):status==='active'?'Đang làm':'Chưa bắt đầu','flag '+status);
+      row.append(ring,title,meta,flag,el('span','›','chevron'));rows.append(row);
+    });
+    if(!rows.children.length)rows.append(el('p','Chưa có bài ở trạng thái này.','sub'));
+  }
+  select.onchange=renderRows;head.append(heading,select);panel.append(head,rows);renderRows();
+  app.replaceChildren(hero,panel);window.scrollTo(0,0);
+}
 function ask(title,detail,action,label){const d=el('dialog');const bar=el('div',null,'bar');bar.append(button('Quay lại',()=>d.close()),button(label,()=>{d.close();action()},'primary'));d.append(el('h2',title),el('p',detail),bar);d.onclose=()=>d.remove();document.body.append(d);d.showModal()}
 function go(i){position=i;if(!state().done){state().at=i;save()}draw();window.scrollTo(0,0)}
 function draw(){

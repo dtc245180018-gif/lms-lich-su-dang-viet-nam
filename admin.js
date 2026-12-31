@@ -1,10 +1,9 @@
-function adminDashboard() {
-  const hero=el('section',null,'hero');
-  hero.append(el('div','QUẢN TRỊ HỌC PHẦN','eyebrow'),el('h1','Quản lý học viên'));
-  const panel=el('section',null,'panel'), tabs=el('div',null,'chips'), area=el('section');
-  tabs.append(button('Tài khoản học viên',students),button('Ngân hàng câu hỏi',questions));
-  panel.append(tabs,area);app.replaceChildren(hero,panel);students();
-
+function adminDashboard(view='students') {
+  portalNavigation(view);
+  const hero=courseBanner(view==='questions'?'Ngân hàng câu hỏi':'Quản lý học viên','QUẢN TRỊ HỌC PHẦN','Lịch sử Đảng Cộng sản Việt Nam');
+  const panel=el('section',null,'panel'),area=el('section');
+  panel.append(area);app.replaceChildren(hero,panel);
+  if(view==='questions')questions();else students();
   function field(form,title,name,type='text'){
     const label=el('label',title),input=el('input');
     input.name=name;input.type=type;input.required=true;
