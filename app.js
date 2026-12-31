@@ -6,22 +6,79 @@ const adminPage = document.body.dataset.role === "admin";
 let bank,record={},storageKey,lesson=0,position=0;
 const el=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
 function button(label,fn,cls){const b=el('button',label,cls);b.type='button';b.onclick=fn;return b}
-function save(){try{localStorage.setItem(storageKey,JSON.stringify(record))}catch{document.querySelector('footer').textContent='Trình duyệt chưa lưu được tiến độ. Hãy giữ trang này mở.'}}
+const service = 'https://su-hoc-lms-online.vercel.app/api/lms';
+let token, account, revision, pending=false, saving=null, timer, blocked=false;
+const footer=document.querySelector('footer');
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function request(action,data={}) {
+  const response=await fetch(service,{
+    method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
+    body:JSON.stringify({action,...data})
+  });
+  const result=await response.json();
+  if(!response.ok)throw Object.assign(new Error(result.error||'Không thể kết nối máy chủ.'),{status:response.status});
+  return result;
+}
+function rememberDraft(){
+  try{localStorage.setItem(storageKey,JSON.stringify({revision,record}))}catch{}
+}
+function save(){
+  if(adminPage || blocked)return;
+  pending=true;rememberDraft();footer.textContent='Đang đồng bộ bài làm…';
+  clearTimeout(timer);timer=setTimeout(flush,450);
+}
+async function flush(){
+  clearTimeout(timer);
+  if(saving)return saving;
+  if(!pending || blocked)return !blocked;
+  saving=(async()=>{
+    while(pending){
+      pending=false;
+      try{
+        const result=await request('save',{revision,record});
+        revision=result.revision;
+        if(pending)rememberDraft();
+        else {try{localStorage.removeItem(storageKey)}catch{}}
+      }catch(e){
+        pending=true;
+        blocked=e.status===401 || e.status===409;
+        footer.replaceChildren(el('span',e.message+' '),button(blocked?'Đăng nhập lại':'Thử đồng bộ lại',blocked?()=>location.reload():flush));
+        if(blocked){app.inert=true;logout.textContent='Đăng nhập lại'}
+        return false;
+      }
+    }
+    footer.textContent='Đã đồng bộ bài làm · '+account.name;return true;
+  })();
+  try{return await saving}finally{saving=null}
+}
+window.addEventListener('online',()=>{if(pending&&!blocked)flush()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&pending)flush()});
+window.addEventListener('beforeunload',e=>{if((pending||saving)&&!blocked){e.preventDefault();e.returnValue=''}});
 document.querySelector('#login').onsubmit=async e=>{
- e.preventDefault();const f=e.currentTarget,b=f.querySelector('button'),msg=document.querySelector('#error');b.disabled=true;msg.textContent='Đang mở học phần…';
- try{
-  const response=await fetch(adminPage ? './admin-course.json' : './course.json');if(!response.ok)throw Error('load');
-  const [salt,iv,data]=await response.json();const username=f.user.value.trim().toLowerCase();
-  const secret=await crypto.subtle.importKey('raw',new TextEncoder().encode(username+'\0'+f.pass.value),'PBKDF2',false,['deriveKey']);
-  const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes(salt),iterations:600000,hash:'SHA-256'},secret,{name:'AES-GCM',length:256},false,['decrypt']);
-  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(iv)},key,bytes(data));
-  bank=JSON.parse(new TextDecoder().decode(plain));storageKey='su-hoc:7tDeq+epy9/6t1o1lmImeg==:hocvien';
-  try{record=JSON.parse(localStorage.getItem(storageKey))||{}}catch{record={}}
-  f.reset();logout.hidden=false;showPortal()
- }catch(err){msg.textContent=err.name==='OperationError'?'Tài khoản hoặc mật khẩu chưa đúng.':'Chưa mở được học phần. Hãy kiểm tra kết nối và tải lại trang.'}finally{b.disabled=false}
+  e.preventDefault();const f=e.currentTarget,b=f.querySelector('button'),msg=document.querySelector('#error');
+  b.disabled=true;msg.textContent='Đang đăng nhập…';
+  try{
+    const session=await request('login',{username:f.user.value,password:f.pass.value,role:adminPage?'admin':'student'});
+    const course=await fetch('./course.json');if(!course.ok)throw Error('Không tải được học phần.');
+    const [,iv,data]=await course.json();
+    const key=await crypto.subtle.importKey('raw',bytes(session.bankKey),'AES-GCM',false,['decrypt']);
+    bank=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(iv)},key,bytes(data))));
+    token=session.token;account=session.user;record=session.record;revision=session.revision;
+    storageKey='su-hoc-online:'+account.id;
+    if(!adminPage){
+      let draft,legacy;
+      try{
+        draft=JSON.parse(localStorage.getItem(storageKey));
+        if(account.username==='hoc vien'&&!revision)legacy=JSON.parse(localStorage.getItem('su-hoc:7tDeq+epy9/6t1o1lmImeg==:hocvien'));
+      }catch{}
+      if(draft && draft.revision===revision){record=draft.record;save()}
+      else if(!draft && legacy && Object.keys(legacy).length){record=legacy;save()}
+      else if(draft){footer.textContent='Đã tải bản trên máy chủ. Bản nháp cũ trên thiết bị thuộc phiên trước.'}
+    }
+    f.reset();logout.hidden=false;document.querySelector('header > span').textContent=account.name;showPortal();
+  }catch(err){msg.textContent=err.message||'Chưa đăng nhập được. Hãy kiểm tra kết nối.'}finally{b.disabled=false}
 };
-logout.onclick=()=>location.reload();
+logout.onclick=async()=>{if(blocked || await flush())location.reload()};
 document.querySelector('.brand').onclick=e=>{if(bank){e.preventDefault();showPortal()}};
 let mode = 'practice';
 let archived = null;
@@ -105,7 +162,7 @@ const norm=s=>String(s??'').normalize('NFC').trim().toLocaleLowerCase('vi').repl
 function complete(q,a){if(q.type==='missing')return false;if(q.type==='fill')return !!norm(a);return Array.isArray(a)&&a.length===q.key.length&&Array.from(a).every(x=>Number.isInteger(x)&&x>=0)}
 function correct(q,a){if(!complete(q,a))return false;if(q.type==='fill')return norm(a)===norm(q.key);return q.type==='choice'?q.key.every(x=>a.includes(x)):q.key.every((x,i)=>a[i]===x)}
 function stats(i,attempt=record[slot(i)]){const qs=bank[i].filter(q=>q.type!=='missing'),answers=attempt?.answers||{};return {total:qs.length,count:qs.filter(q=>complete(q,answers[q.n])).length,score:qs.filter(q=>correct(q,answers[q.n])).length}}
-function home(){archived=null;app.replaceChildren();const hero=el('section',null,'hero');hero.append(el('div','HỌC PHẦN LỊCH SỬ','eyebrow'),el('h1','Lịch sử Đảng Cộng sản Việt Nam'),el('div','6 bài học  ·  247 câu ôn tập'),el('div',null,'rings'));const head=el('div',null,'sectiontitle');head.append(el('h2','Danh sách bài học'),el('small','Tiến độ lưu trên trình duyệt này','sub'));const grid=el('div',null,'grid');
+function home(){archived=null;app.replaceChildren();const hero=el('section',null,'hero');hero.append(el('div','HỌC PHẦN LỊCH SỬ','eyebrow'),el('h1','Lịch sử Đảng Cộng sản Việt Nam'),el('div','6 bài học  ·  247 câu ôn tập'),el('div',null,'rings'));const head=el('div',null,'sectiontitle');head.append(el('h2','Danh sách bài học'),el('small','Tiến độ đồng bộ theo tài khoản','sub'));const grid=el('div',null,'grid');
  const tabs=el('div',null,'bar');
  for(const [key,title] of Object.entries(modes)){
    const tab=button(title,()=>{mode=key;home()},mode===key?'primary':'');
