@@ -9,7 +9,6 @@ function button(label,fn,cls){const b=el('button',label,cls);b.type='button';b.o
 const service = 'https://su-hoc-lms-online.vercel.app/api/lms';
 let token, account, revision, pending=false, saving=null, timer, blocked=false;
 const footer=document.querySelector('footer');
-const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function request(action,data={}) {
   const response=await fetch(service,{
     method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
@@ -58,11 +57,10 @@ document.querySelector('#login').onsubmit=async e=>{
   e.preventDefault();const f=e.currentTarget,b=f.querySelector('button'),msg=document.querySelector('#error');
   b.disabled=true;msg.textContent='Đang đăng nhập…';
   try{
-    const session=await request('login',{username:f.user.value,password:f.pass.value,role:adminPage?'admin':'student'});
-    const course=await fetch('./course.json');if(!course.ok)throw Error('Không tải được học phần.');
-    const [,iv,data]=await course.json();
-    const key=await crypto.subtle.importKey('raw',bytes(session.bankKey),'AES-GCM',false,['decrypt']);
-    bank=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(iv)},key,bytes(data))));
+    const login=request('login',{username:f.user.value,password:f.pass.value,role:adminPage?'admin':'student'});
+    f.pass.value='';
+    const session=await login;
+    bank=session.course;
     token=session.token;account=session.user;record=session.record;revision=session.revision;
     storageKey='su-hoc-online:'+account.id;
     if(!adminPage){

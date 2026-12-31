@@ -55,7 +55,9 @@ export default async function handler(req,res) {
       if(account.fails){delete account.fails;delete account.until;await write(userFile,users,db.etag)}
       const token=await new SignJWT({v:account.version}).setProtectedHeader({alg:'HS256'}).setSubject(account.id).setIssuedAt().setExpirationTime('12h').sign(signature());
       const progress=account.role==='admin'?{value:{},etag:null}:await read(progressPath(account.id),{});
-      return res.json({token,user:visible(account),record:progress.value,revision:progress.etag,bankKey:process.env.LMS_BANK_KEY});
+      const course=await read('content/course-v1.json',null);
+      if(!course.value)reject(503,'Học phần tạm thời chưa sẵn sàng.');
+      return res.json({token,user:visible(account),record:progress.value,revision:progress.etag,course:course.value});
     }
     let claims;
     try {claims=(await jwtVerify((req.headers.authorization||'').replace(/^Bearer /,''),signature(),{algorithms:['HS256']})).payload}

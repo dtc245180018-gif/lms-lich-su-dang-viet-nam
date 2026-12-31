@@ -15,7 +15,10 @@ function adminDashboard() {
     const form=el('form'),msg=el('p',null,'sub'),bar=el('div',null,'bar');
     form.append(el('h2',title));setup(form);
     const send=el('button','Lưu','primary');bar.append(button('Quay lại',students),send);form.append(bar,msg);
-    form.onsubmit=async e=>{e.preventDefault();send.disabled=true;try{await submit(Object.fromEntries(new FormData(form)));students()}catch(err){msg.textContent=err.message;send.disabled=false}};
+    form.onsubmit=async e=>{e.preventDefault();send.disabled=true;try{const operation=submit(Object.fromEntries(new FormData(form)));
+      const password=form.querySelector('input[type=password]');
+      if(password)password.value='';
+      await operation;students()}catch(err){msg.textContent=err.message;send.disabled=false}};
     area.replaceChildren(form);
   }
   async function students(){
