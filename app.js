@@ -18,8 +18,52 @@ async function request(action,data={}) {
   if(!response.ok)throw Object.assign(new Error(result.error||'Không thể kết nối máy chủ.'),{status:response.status});
   return result;
 }
+let syncedRecord={};
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function mergeAttempts(base,local,remote){
+  if(equal(local,remote)||equal(remote,base))return local;
+  if(equal(local,base))return remote;
+  if(!local||!remote||local.done||remote.done||base?.done)return null;
+  if(!equal(local.order,remote.order)||!equal(local.history,remote.history))return null;
+  const answers={...remote.answers};
+  for(const key of Object.keys(local.answers)){
+    const before=base?.answers?.[key], here=local.answers[key], there=remote.answers[key];
+    if(equal(here,before))continue;
+    if(!equal(there,before)&&!equal(here,there))return null;
+    answers[key]=here;
+  }
+  return {...local,answers};
+}
+async function reconcile(base,local,remote){
+  const merged={...remote};
+  for(const key of Object.keys(local)){
+    let value=mergeAttempts(base?.[key],local[key],remote[key]);
+    if(value===null){
+      const name=(key.startsWith('exam-')?'Thi thử':'Luyện tập')+' · Bài '+(Number(key.split('-').pop())+1);
+      value=await new Promise(resolve=>{
+        const dialog=el('dialog'),actions=el('div',null,'bar');
+        function choose(attempt){dialog.close();dialog.remove();resolve(attempt)}
+        actions.append(button('Giữ bản máy chủ',()=>choose(remote[key])),button('Giữ bài trên tab này',()=>choose(local[key]),'primary'));
+        dialog.append(el('h2',name),el('p','Hai bản của bài này có thay đổi trùng nhau. Chọn bản muốn giữ để tiếp tục.'),actions);
+        dialog.oncancel=e=>e.preventDefault();document.body.append(dialog);dialog.showModal();
+      });
+    }
+    if(value!==undefined)merged[key]=value;
+  }
+  return merged;
+}
+function updateAfterMerge(){
+  let view;
+  try{view=JSON.parse(sessionStorage.getItem(viewKey))}catch{}
+  if(view?.page==='scores')scoreboard();
+  else if(['draw','results'].includes(view?.page)&&record[slot(lesson)]){
+    archived=record[slot(lesson)].history?.[view.index]||null;
+    position=Math.min(position,orderedQuestions().length-1);
+    if(state().done && view.page==='results')results();else draw();
+  }else home();
+}
 function rememberDraft(){
-  try{localStorage.setItem(storageKey,JSON.stringify({revision,record}))}catch{}
+  try{localStorage.setItem(storageKey,JSON.stringify({revision,record,base:syncedRecord}))}catch{}
 }
 function save(){
   if(adminPage || blocked)return;
@@ -34,13 +78,28 @@ async function flush(){
     while(pending){
       pending=false;
       try{
-        const result=await request('save',{revision,record});
+        const snapshot=structuredClone(record);
+        if(equal(snapshot,syncedRecord)){
+          try{localStorage.removeItem(storageKey)}catch{}
+          continue;
+        }
+        const result=await request('save',{revision,record:snapshot});
+        syncedRecord=snapshot;
         revision=result.revision;
         if(pending)rememberDraft();
         else {try{localStorage.removeItem(storageKey)}catch{}}
       }catch(e){
         pending=true;
-        blocked=e.status===401 || e.status===409;
+        if(e.status===409){
+          try{
+            const latest=await request('resume',{role:'student'});
+            app.inert=true;
+            try{record=await reconcile(syncedRecord,record,latest.record)}finally{app.inert=false}
+            syncedRecord=structuredClone(latest.record);revision=latest.revision;
+            rememberDraft();updateAfterMerge();continue;
+          }catch(refreshError){e=refreshError}
+        }
+        blocked=e.status===401;
         footer.replaceChildren(el('span',e.message+' '),button(blocked?'Đăng nhập lại':'Thử đồng bộ lại',blocked?()=>location.reload():flush));
         if(blocked){app.inert=true;logout.textContent='Đăng nhập lại'}
         return false;
@@ -62,9 +121,10 @@ function rememberView(page){
     sessionStorage.setItem(viewKey,JSON.stringify({page,mode,lesson,position,index}));
   }catch{}
 }
-function installSession(session){
+async function installSession(session){
     bank=session.course;
     token=session.token||token;account=session.user;record=session.record;revision=session.revision;
+    syncedRecord=structuredClone(session.record);
     storageKey='su-hoc-online:'+account.id;
     if(!adminPage){
       let draft,legacy;
@@ -74,7 +134,7 @@ function installSession(session){
       }catch{}
       if(draft && draft.revision===revision){record=draft.record;save()}
       else if(!draft && legacy && Object.keys(legacy).length){record=legacy;save()}
-      else if(draft){footer.textContent='Đã tải bản trên máy chủ. Bản nháp cũ trên thiết bị thuộc phiên trước.'}
+      else if(draft?.record){record=await reconcile(draft.base||{},draft.record,record);save()}
     }
   logout.hidden=false;
   document.querySelector('header > span').textContent=account.name;
@@ -91,7 +151,7 @@ async function restoreSession(){
   welcome.style.display='none';app.append(loading);
   try{
     const session=await request('resume',{role:adminPage?'admin':'student'});
-    installSession(session);
+    await installSession(session);
     if(adminPage){adminDashboard(view?.page==='questions'?'questions':'students');return}
     mode=view?.mode==='exam'?'exam':'practice';
     if(view?.page==='scores'){scoreboard();return}
@@ -116,7 +176,7 @@ document.querySelector('#login').onsubmit=async e=>{
     const login=request('login',{username:f.user.value,password:f.pass.value,role:adminPage?'admin':'student'});
     f.pass.value='';
     const session=await login;
-    f.reset();rememberView(null);installSession(session);
+    f.reset();rememberView(null);await installSession(session);
     try{sessionStorage.setItem(sessionKey,token)}catch{}
     showPortal();
   }catch(err){msg.textContent=err.message||'Chưa đăng nhập được. Hãy kiểm tra kết nối.'}finally{b.disabled=false}
