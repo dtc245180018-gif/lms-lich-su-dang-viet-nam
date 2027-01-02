@@ -53,15 +53,18 @@ async function flush(){
 window.addEventListener('online',()=>{if(pending&&!blocked)flush()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&pending)flush()});
 window.addEventListener('beforeunload',e=>{if((pending||saving)&&!blocked){e.preventDefault();e.returnValue=''}});
-document.querySelector('#login').onsubmit=async e=>{
-  e.preventDefault();const f=e.currentTarget,b=f.querySelector('button'),msg=document.querySelector('#error');
-  b.disabled=true;msg.textContent='Đang đăng nhập…';
+const sessionKey='su-hoc-lms-session-'+(adminPage?'admin':'student');
+const viewKey=sessionKey+'-view';
+function rememberView(page){
   try{
-    const login=request('login',{username:f.user.value,password:f.pass.value,role:adminPage?'admin':'student'});
-    f.pass.value='';
-    const session=await login;
+    if(!page){sessionStorage.removeItem(viewKey);return}
+    const index=archived ? record[slot(lesson)]?.history?.indexOf(archived) : -1;
+    sessionStorage.setItem(viewKey,JSON.stringify({page,mode,lesson,position,index}));
+  }catch{}
+}
+function installSession(session){
     bank=session.course;
-    token=session.token;account=session.user;record=session.record;revision=session.revision;
+    token=session.token||token;account=session.user;record=session.record;revision=session.revision;
     storageKey='su-hoc-online:'+account.id;
     if(!adminPage){
       let draft,legacy;
@@ -73,10 +76,52 @@ document.querySelector('#login').onsubmit=async e=>{
       else if(!draft && legacy && Object.keys(legacy).length){record=legacy;save()}
       else if(draft){footer.textContent='Đã tải bản trên máy chủ. Bản nháp cũ trên thiết bị thuộc phiên trước.'}
     }
-    f.reset();logout.hidden=false;document.querySelector('header > span').textContent=account.name;showPortal();
+  logout.hidden=false;
+  document.querySelector('header > span').textContent=account.name;
+}
+function clearSession(){
+  try{sessionStorage.removeItem(sessionKey);sessionStorage.removeItem(viewKey)}catch{}
+  token=null;
+}
+async function restoreSession(){
+  let view;
+  try{token=sessionStorage.getItem(sessionKey);view=JSON.parse(sessionStorage.getItem(viewKey))}catch{}
+  if(!token)return;
+  const welcome=app.querySelector('.welcome'),loading=el('p','Đang mở lại phiên đăng nhập…','sub');
+  welcome.style.display='none';app.append(loading);
+  try{
+    const session=await request('resume',{role:adminPage?'admin':'student'});
+    installSession(session);
+    if(adminPage){adminDashboard(view?.page==='questions'?'questions':'students');return}
+    mode=view?.mode==='exam'?'exam':'practice';
+    if(view?.page==='scores'){scoreboard();return}
+    if(['draw','results'].includes(view?.page) && bank[view.lesson] && record[slot(view.lesson)]){
+      lesson=view.lesson;archived=record[slot(lesson)].history?.[view.index]||null;
+      position=Math.min(Math.max(0,view.position||0),orderedQuestions().length-1);
+      portalNavigation(mode);
+      if(view.page==='results' && state().done)results();else draw();
+      return;
+    }
+    home();
+  }catch(err){
+    if(err.status===401 || err.status===403)clearSession();
+    welcome.style.display='';loading.remove();
+    document.querySelector('#error').textContent=err.message;
+  }
+}
+document.querySelector('#login').onsubmit=async e=>{
+  e.preventDefault();const f=e.currentTarget,b=f.querySelector('button'),msg=document.querySelector('#error');
+  b.disabled=true;msg.textContent='Đang đăng nhập…';
+  try{
+    const login=request('login',{username:f.user.value,password:f.pass.value,role:adminPage?'admin':'student'});
+    f.pass.value='';
+    const session=await login;
+    f.reset();rememberView(null);installSession(session);
+    try{sessionStorage.setItem(sessionKey,token)}catch{}
+    showPortal();
   }catch(err){msg.textContent=err.message||'Chưa đăng nhập được. Hãy kiểm tra kết nối.'}finally{b.disabled=false}
 };
-logout.onclick=async()=>{if(blocked || await flush())location.reload()};
+logout.onclick=async()=>{if(blocked || await flush()){clearSession();location.reload()}};
 document.querySelector('.brand').onclick=e=>{if(bank){e.preventDefault();showPortal()}};
 let mode = 'practice';
 let archived = null;
@@ -127,6 +172,7 @@ function outcome(q,a) {
   return correct(q,a) ? 'Đúng' : hasAnswer(q,a) ? 'Sai' : 'Bỏ trống';
 }
 function results() {
+  rememberView('results');
   const attempt = state(), qs = orderedQuestions(), st = stats(lesson, attempt);
   const heading = el('section', null, 'hero');
   heading.append(el('div', modes[mode] + ' · Bài ' + (lesson+1), 'eyebrow'), el('h1', grade(st)), el('p', st.score + '/' + st.total + ' câu đúng · Mỗi câu có trọng số bằng nhau.'));
@@ -161,6 +207,7 @@ function complete(q,a){if(q.type==='missing')return false;if(q.type==='fill')ret
 function correct(q,a){if(!complete(q,a))return false;if(q.type==='fill')return norm(a)===norm(q.key);return q.type==='choice'?q.key.every(x=>a.includes(x)):q.key.every((x,i)=>a[i]===x)}
 function stats(i,attempt=record[slot(i)]){const qs=bank[i].filter(q=>q.type!=='missing'),answers=attempt?.answers||{};return {total:qs.length,count:qs.filter(q=>complete(q,answers[q.n])).length,score:qs.filter(q=>correct(q,answers[q.n])).length}}
 function portalNavigation(section) {
+  rememberView(section);
   let rail = document.querySelector('#portal-nav');
   if (!rail) {
     document.body.classList.add('portal');
@@ -251,6 +298,7 @@ function home(){
 function ask(title,detail,action,label){const d=el('dialog');const bar=el('div',null,'bar');bar.append(button('Quay lại',()=>d.close()),button(label,()=>{d.close();action()},'primary'));d.append(el('h2',title),el('p',detail),bar);d.onclose=()=>d.remove();document.body.append(d);d.showModal()}
 function go(i){position=i;if(!state().done){state().at=i;save()}draw();window.scrollTo(0,0)}
 function draw(){
+ rememberView('draw');
  const qs=orderedQuestions(),q=qs[position],s=state(),a=s.answers[q.n],frozen=s.done;
  app.replaceChildren();const top=el('div',null,'bar');top.append(button('← Danh sách bài',home),el('strong',modes[mode]+' · Bài '+(lesson+1)+' · '+titles[lesson]));const layout=el('div',null,'layout'),p=el('section',null,'panel'),side=el('aside',null,'side');app.append(top,layout);layout.append(p,side);
  const typeLabel={choice:'Chọn '+q.key?.length+' đáp án',fill:'Điền từ',tf:'Đúng / Sai',match:'Kéo thả ghép cặp',classify:'Kéo thả phân nhóm',missing:'Thiếu nội dung'};
@@ -295,3 +343,5 @@ function draw(){
 }
 
 function showPortal(){if(adminPage)adminDashboard();else home()}
+
+window.addEventListener('DOMContentLoaded',restoreSession);

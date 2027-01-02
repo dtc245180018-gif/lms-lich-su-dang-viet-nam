@@ -26,6 +26,12 @@ async function write(path,value,etag) {
 const visible = ({id,username,name,active})=>({id,username,name,active});
 const validPassword = pw=>typeof pw==='string' && pw.length>=8 && pw.length<=128;
 const progressPath = id=>'progress/'+id+'.json';
+async function sessionData(account){
+  const progress=account.role==='admin'?{value:{},etag:null}:await read(progressPath(account.id),{});
+  const course=await read('content/course-v1.json',null);
+  if(!course.value)reject(503,'Học phần tạm thời chưa sẵn sàng.');
+  return {user:visible(account),record:progress.value,revision:progress.etag,course:course.value};
+}
 export default async function handler(req,res) {
   res.setHeader('Access-Control-Allow-Origin',origin);
   res.setHeader('Vary','Origin');
@@ -54,16 +60,17 @@ export default async function handler(req,res) {
       }
       if(account.fails){delete account.fails;delete account.until;await write(userFile,users,db.etag)}
       const token=await new SignJWT({v:account.version}).setProtectedHeader({alg:'HS256'}).setSubject(account.id).setIssuedAt().setExpirationTime('12h').sign(signature());
-      const progress=account.role==='admin'?{value:{},etag:null}:await read(progressPath(account.id),{});
-      const course=await read('content/course-v1.json',null);
-      if(!course.value)reject(503,'Học phần tạm thời chưa sẵn sàng.');
-      return res.json({token,user:visible(account),record:progress.value,revision:progress.etag,course:course.value});
+      return res.json({token,...await sessionData(account)});
     }
     let claims;
     try {claims=(await jwtVerify((req.headers.authorization||'').replace(/^Bearer /,''),signature(),{algorithms:['HS256']})).payload}
     catch{reject(401,'Phiên đã hết hạn. Hãy đăng nhập lại.')}
     const actor=users.find(u=>u.id===claims.sub && u.active && u.version===claims.v);
     if(!actor)reject(401,'Tài khoản hoặc phiên đăng nhập đã thay đổi.');
+    if(body.action==='resume'){
+      if(actor.role!==body.role)reject(403,'Phiên không phù hợp với trang này.');
+      return res.json(await sessionData(actor));
+    }
     if(body.action==='save' && actor.role==='student'){
       if(!body.record||typeof body.record!=='object'||Array.isArray(body.record)||
         !Object.keys(body.record).every(k=>/^(exam-)?[0-5]$/.test(k))||
